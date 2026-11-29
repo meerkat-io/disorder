@@ -83,7 +83,7 @@ func TestGDScriptInterop(t *testing.T) {
 	fromBinary, err := os.ReadFile(filepath.Join(dir, "from_gd.bin"))
 	require.NoError(t, err)
 	got := &test.Object{}
-	require.NoError(t, disorder.Unmarshal(fromBinary, got))
+	require.NoError(t, decodeInto(fromBinary, got))
 	normalize(got)
 	assert.Equal(t, expected, got, "binary written by GDScript")
 

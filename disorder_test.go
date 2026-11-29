@@ -35,42 +35,42 @@ func TestPrimaryTypes(t *testing.T) {
 	var b bool
 	data, err := disorder.Marshal(true)
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &b)
+	err = decodeInto(data, &b)
 	assert.Nil(t, err)
 	assert.Equal(t, true, b)
 
 	var i int32
 	data, err = disorder.Marshal(int32(-123))
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &i)
+	err = decodeInto(data, &i)
 	assert.Nil(t, err)
 	assert.Equal(t, int32(-123), i)
 
 	var l int64
 	data, err = disorder.Marshal(int64(-456))
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &l)
+	err = decodeInto(data, &l)
 	assert.Nil(t, err)
 	assert.Equal(t, int64(-456), l)
 
 	var f float32
 	data, err = disorder.Marshal(float32(-3.14))
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &f)
+	err = decodeInto(data, &f)
 	assert.Nil(t, err)
 	assert.Equal(t, float32(-3.14), f)
 
 	var d float64
 	data, err = disorder.Marshal(float64(-6.28))
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &d)
+	err = decodeInto(data, &d)
 	assert.Nil(t, err)
 	assert.Equal(t, float64(-6.28), d)
 
 	var bytes []byte
 	data, err = disorder.Marshal([]byte{1, 2, 3})
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &bytes)
+	err = decodeInto(data, &bytes)
 	assert.Nil(t, err)
 	assert.Equal(t, []byte{1, 2, 3}, bytes)
 }
@@ -87,7 +87,7 @@ func TestUtilTypes(t *testing.T) {
 	var s string
 	data, err := disorder.Marshal("hello world")
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &s)
+	err = decodeInto(data, &s)
 	assert.Nil(t, err)
 	assert.Equal(t, "hello world", s)
 
@@ -95,14 +95,14 @@ func TestUtilTypes(t *testing.T) {
 	var result time.Time
 	data, err = disorder.Marshal(&now)
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &result)
+	err = decodeInto(data, &result)
 	assert.Nil(t, err)
 	assert.Equal(t, result, now)
 
 	var c Color
 	data, err = disorder.Marshal(&ColorBlue)
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &c)
+	err = decodeInto(data, &c)
 	assert.Nil(t, err)
 	assert.Equal(t, ColorBlue, c)
 }
@@ -111,21 +111,21 @@ func TestContainerTypes(t *testing.T) {
 	var list []string
 	data, err := disorder.Marshal([]string{"hello", "world"})
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &list)
+	err = decodeInto(data, &list)
 	assert.Nil(t, err)
 	assert.Equal(t, []string{"hello", "world"}, list)
 
 	var set map[string]string
 	data, err = disorder.Marshal(map[string]string{"hello": "world"})
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &set)
+	err = decodeInto(data, &set)
 	assert.Nil(t, err)
 	assert.Equal(t, map[string]string{"hello": "world"}, set)
 
 	var complex map[string][]*Color
 	data, err = disorder.Marshal(map[string][]*Color{"hello": {&ColorBlue}})
 	assert.Nil(t, err)
-	err = disorder.Unmarshal(data, &complex)
+	err = decodeInto(data, &complex)
 	assert.Nil(t, err)
 	assert.Equal(t, map[string][]*Color{"hello": {&ColorBlue}}, complex)
 }
@@ -140,7 +140,7 @@ func TestStructTypes(t *testing.T) {
 	assert.Nil(t, err)
 
 	var number1 Number
-	err = disorder.Unmarshal(data0, &number1)
+	err = decodeInto(data0, &number1)
 	assert.Nil(t, err)
 	json1, err := json.Marshal(number1)
 	assert.Nil(t, err)
@@ -193,7 +193,7 @@ func TestStructTypes(t *testing.T) {
 	assert.Nil(t, err)
 
 	var object1 Object
-	err = disorder.Unmarshal(data0, &object1)
+	err = decodeInto(data0, &object1)
 	assert.Nil(t, err)
 	json1, err = json.Marshal(object1)
 	assert.Nil(t, err)
@@ -247,7 +247,7 @@ func TestSkipStructFields(t *testing.T) {
 	assert.Nil(t, err)
 
 	var object1 SkipObject
-	err = disorder.Unmarshal(data0, &object1)
+	err = decodeInto(data0, &object1)
 	assert.Nil(t, err)
 
 	assert.Equal(t, object0.EmptyString, object1.EmptyString)
@@ -266,10 +266,42 @@ func TestZero(t *testing.T) {
 	assert.Nil(t, err)
 
 	object1 := Zero{}
-	err = disorder.Unmarshal(data0, &object1)
+	err = decodeInto(data0, &object1)
 	assert.Nil(t, err)
 	assert.NotNil(t, object1.ZeroArray)
 	assert.NotNil(t, object1.ZeroMap)
 	assert.Equal(t, 0, len(object1.ZeroArray))
 	assert.Equal(t, 0, len(object1.ZeroMap))
+}
+
+func TestGenericUnmarshal(t *testing.T) {
+	data, err := disorder.Marshal(&Number{Value: 42})
+	assert.Nil(t, err)
+	n, err := disorder.Unmarshal[Number](data)
+	assert.Nil(t, err)
+	assert.Equal(t, 42, int(n.Value))
+
+	_, err = disorder.Unmarshal[Number](nil)
+	assert.NotNil(t, err)
+
+	list, err := disorder.Unmarshal[[]string](mustMarshal(t, []string{"a", "b"}))
+	assert.Nil(t, err)
+	assert.Equal(t, []string{"a", "b"}, *list)
+}
+
+func TestJSONHelpers(t *testing.T) {
+	data, err := disorder.MarshalJSON(map[string]int{"a": 1})
+	assert.Nil(t, err)
+	m, err := disorder.UnmarshalJSON[map[string]int](data)
+	assert.Nil(t, err)
+	assert.Equal(t, map[string]int{"a": 1}, *m)
+
+	_, err = disorder.UnmarshalJSON[map[string]int]([]byte("{"))
+	assert.NotNil(t, err)
+}
+
+func mustMarshal(t *testing.T, v interface{}) []byte {
+	data, err := disorder.Marshal(v)
+	assert.Nil(t, err)
+	return data
 }

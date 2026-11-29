@@ -65,7 +65,7 @@ func TestBinaryRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	object1 := &test.Object{}
-	require.NoError(t, disorder.Unmarshal(data, object1))
+	require.NoError(t, decodeInto(data, object1))
 	assert.True(t, object0.TimeField.Equal(*object1.TimeField))
 	object1.TimeField = object0.TimeField
 	assert.Equal(t, object0, object1)
@@ -95,7 +95,7 @@ func TestJSONToBinaryToJSON(t *testing.T) {
 	require.NoError(t, err)
 
 	object1 := &test.Object{}
-	require.NoError(t, disorder.Unmarshal(binary, object1))
+	require.NoError(t, decodeInto(binary, object1))
 	json1, err := json.Marshal(object1)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(json0), string(json1))
@@ -138,7 +138,7 @@ func TestDecodeToInterface(t *testing.T) {
 	require.NoError(t, err)
 
 	var generic interface{}
-	require.NoError(t, disorder.Unmarshal(data, &generic))
+	require.NoError(t, decodeInto(data, &generic))
 
 	fields := generic.(map[string]interface{})
 	assert.Equal(t, int32(123), fields["int_field"])
@@ -150,7 +150,7 @@ func TestDecodeToInterface(t *testing.T) {
 	require.NoError(t, err)
 	object0 := newObject()
 	object1 := &test.Object{}
-	require.NoError(t, disorder.Unmarshal(again, object1))
+	require.NoError(t, decodeInto(again, object1))
 	assert.True(t, object0.TimeField.Equal(*object1.TimeField))
 	object1.TimeField = object0.TimeField
 	assert.Equal(t, object0, object1)
@@ -161,7 +161,7 @@ func TestZeroContainers(t *testing.T) {
 	require.NoError(t, err)
 
 	zero := &test.Zero{}
-	require.NoError(t, disorder.Unmarshal(data, zero))
+	require.NoError(t, decodeInto(data, zero))
 	assert.NotNil(t, zero.ZeroArray)
 	assert.NotNil(t, zero.ZeroMap)
 	assert.Empty(t, zero.ZeroArray)
@@ -201,5 +201,10 @@ func TestEnumValidation(t *testing.T) {
 	data, err := disorder.Marshal(&color)
 	require.NoError(t, err)
 	data[2] = 'x' // corrupt the enum text: "xreen"
-	assert.Error(t, disorder.Unmarshal(data, &color))
+	assert.Error(t, decodeInto(data, &color))
+}
+
+// decodeInto decodes data into value, which is passed to the decoder as is.
+func decodeInto(data []byte, value interface{}) error {
+	return disorder.NewDecoder(bytes.NewReader(data)).Decode(value)
 }

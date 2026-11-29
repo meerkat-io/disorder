@@ -45,7 +45,7 @@ func TestStructRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	out := &sample{}
-	require.NoError(t, disorder.Unmarshal(data, out))
+	require.NoError(t, decodeInto(data, out))
 	assert.Equal(t, "outer", out.Name)
 	assert.Equal(t, []string{"a", "b"}, out.Tags)
 	assert.Equal(t, map[string]int64{"x": 1, "y": -2}, out.Attrs)
@@ -74,7 +74,7 @@ func TestDecodeTruncatedData(t *testing.T) {
 
 	for i := 0; i < len(data); i++ {
 		out := &sample{}
-		assert.Error(t, disorder.Unmarshal(data[:i], out), "prefix of %d bytes", i)
+		assert.Error(t, decodeInto(data[:i], out), "prefix of %d bytes", i)
 	}
 }
 
@@ -85,8 +85,8 @@ func TestDecodeTruncatedUnknownField(t *testing.T) {
 	type tiny struct {
 		Name string `disorder:"name"`
 	}
-	assert.NoError(t, disorder.Unmarshal(data, &tiny{}))
-	assert.Error(t, disorder.Unmarshal(data[:len(data)-5], &tiny{}))
+	assert.NoError(t, decodeInto(data, &tiny{}))
+	assert.Error(t, decodeInto(data[:len(data)-5], &tiny{}))
 }
 
 func TestLargeBytes(t *testing.T) {
@@ -95,13 +95,13 @@ func TestLargeBytes(t *testing.T) {
 	require.NoError(t, err)
 
 	var out []byte
-	require.NoError(t, disorder.Unmarshal(data, &out))
+	require.NoError(t, decodeInto(data, &out))
 	assert.Equal(t, big, out)
 
 	// A length prefix larger than the payload must fail without allocating it.
-	assert.Error(t, disorder.Unmarshal(data[:100], &out))
+	assert.Error(t, decodeInto(data[:100], &out))
 	lie := []byte{6, 0xFF, 0xFF, 0xFF, 0xFF, 1, 2, 3}
-	assert.Error(t, disorder.Unmarshal(lie, &out))
+	assert.Error(t, decodeInto(lie, &out))
 }
 
 func TestStringWithoutPrefixLimit(t *testing.T) {
@@ -109,7 +109,7 @@ func TestStringWithoutPrefixLimit(t *testing.T) {
 	data, err := disorder.Marshal(s)
 	require.NoError(t, err)
 	var out string
-	require.NoError(t, disorder.Unmarshal(data, &out))
+	require.NoError(t, decodeInto(data, &out))
 	assert.Equal(t, s, out)
 }
 
@@ -142,20 +142,20 @@ func TestDecodeErrors(t *testing.T) {
 	require.NoError(t, err)
 
 	var s string
-	assert.Error(t, disorder.Unmarshal(data, &s), "type mismatch")
-	assert.Error(t, disorder.Unmarshal(data, s), "non pointer target")
-	assert.Error(t, disorder.Unmarshal(data, nil))
-	assert.Error(t, disorder.Unmarshal(nil, &s), "empty input")
-	assert.Error(t, disorder.Unmarshal([]byte{99}, &s), "unknown tag")
+	assert.Error(t, decodeInto(data, &s), "type mismatch")
+	assert.Error(t, decodeInto(data, s), "non pointer target")
+	assert.Error(t, decodeInto(data, nil))
+	assert.Error(t, decodeInto(nil, &s), "empty input")
+	assert.Error(t, decodeInto([]byte{99}, &s), "unknown tag")
 
 	var l int64
-	assert.Error(t, disorder.Unmarshal(data, &l), "int32 into int64")
+	assert.Error(t, decodeInto(data, &l), "int32 into int64")
 
 	arr, err := disorder.Marshal([]int32{1})
 	require.NoError(t, err)
-	assert.Error(t, disorder.Unmarshal(arr, &l), "array into scalar")
+	assert.Error(t, decodeInto(arr, &l), "array into scalar")
 	var obj struct{ A int32 }
-	assert.Error(t, disorder.Unmarshal(arr, &obj), "array into struct")
+	assert.Error(t, decodeInto(arr, &obj), "array into struct")
 }
 
 func TestDecodeIntoGenericTypes(t *testing.T) {
@@ -167,7 +167,7 @@ func TestDecodeIntoGenericTypes(t *testing.T) {
 		data, err := disorder.Marshal(c)
 		require.NoError(t, err)
 		var out interface{}
-		require.NoError(t, disorder.Unmarshal(data, &out))
+		require.NoError(t, decodeInto(data, &out))
 		assert.Equal(t, c, out)
 	}
 
@@ -176,7 +176,7 @@ func TestDecodeIntoGenericTypes(t *testing.T) {
 	})
 	require.NoError(t, err)
 	var out interface{}
-	require.NoError(t, disorder.Unmarshal(data, &out))
+	require.NoError(t, decodeInto(data, &out))
 	assert.Equal(t, map[string]interface{}{
 		"list": []interface{}{int32(1), "two", map[string]interface{}{"three": true}},
 	}, out)
@@ -220,17 +220,22 @@ func TestDecodeEnumFromString(t *testing.T) {
 	var c Color
 	data, err := disorder.Marshal("green")
 	require.NoError(t, err)
-	require.NoError(t, disorder.Unmarshal(data, &c))
+	require.NoError(t, decodeInto(data, &c))
 	assert.Equal(t, "green", c.value)
 
 	data, err = disorder.Marshal("purple")
 	require.NoError(t, err)
-	assert.Error(t, disorder.Unmarshal(data, &c))
+	assert.Error(t, decodeInto(data, &c))
 
 	// enum into plain string
 	data, err = disorder.Marshal(&c)
 	require.NoError(t, err)
 	var s string
-	require.NoError(t, disorder.Unmarshal(data, &s))
+	require.NoError(t, decodeInto(data, &s))
 	assert.Equal(t, "green", s)
+}
+
+// decodeInto decodes data into value, which is passed to the decoder as is.
+func decodeInto(data []byte, value interface{}) error {
+	return disorder.NewDecoder(bytes.NewReader(data)).Decode(value)
 }

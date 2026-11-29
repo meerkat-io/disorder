@@ -25,11 +25,11 @@ Generated structs carry both `disorder` and `json` tags, so they work with
 ```go
 // binary
 data, err := disorder.Marshal(&object)
-err = disorder.Unmarshal(data, &object)
+object, err := disorder.Unmarshal[Object](data) // returns *Object
 
-// json
-data, err = json.Marshal(&object)
-err = json.Unmarshal(data, &object)
+// json (thin wrappers over encoding/json)
+data, err = disorder.MarshalJSON(&object)
+object, err = disorder.UnmarshalJSON[Object](data)
 ```
 
 Binary decoding also accepts `*interface{}`: you get `bool`, `int32`, `int64`,
