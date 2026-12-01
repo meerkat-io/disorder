@@ -1,0 +1,36 @@
+schema: disorder
+
+version: v1
+
+package: test_data.union
+
+option:
+  go_package_prefix: github.com/meerkat-io/disorder/internal
+
+messages:
+  dog:
+    name: string
+    breed: string
+  cat:
+    name: string
+    lives: int
+  owner:
+    name: string
+    pet: animal
+  zoo:
+    animals: array[animal]
+    star: animal
+    by_name: map[animal]
+    nested: array[map[animal]]
+    count: int
+
+unions:
+  animal:
+    variants:
+      dog: dog
+      cat: cat
+      owner: owner
+  pet:
+    tag: kind
+    variants:
+      dog: dog

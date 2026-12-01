@@ -67,3 +67,32 @@ func decodeMapping(node *yaml.Node, add func(key string, value *yaml.Node) error
 	}
 	return nil
 }
+
+type unionItem struct {
+	key      string
+	tag      string
+	variants mapSlice
+}
+
+// mapUnions is a yaml mapping of union name -> {tag, variants}.
+type mapUnions []unionItem
+
+func (m *mapUnions) UnmarshalYAML(node *yaml.Node) error {
+	return decodeMapping(node, func(key string, value *yaml.Node) error {
+		item := unionItem{key: key}
+		err := decodeMapping(value, func(field string, v *yaml.Node) error {
+			switch field {
+			case "tag":
+				return v.Decode(&item.tag)
+			case "variants":
+				return v.Decode(&item.variants)
+			}
+			return fmt.Errorf("line %d: unknown key \"%s\" in union \"%s\"", v.Line, field, key)
+		})
+		if err != nil {
+			return err
+		}
+		*m = append(*m, item)
+		return nil
+	})
+}

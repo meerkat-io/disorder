@@ -49,6 +49,7 @@ type fileView struct {
 	Imports  []importView
 	Enums    []enumView
 	Messages []messageView
+	Unions   []unionView
 }
 
 type importView struct {
@@ -61,6 +62,17 @@ type enumView struct {
 	ValuesConst string
 	Members     []string
 	Values      []string // quoted wire values
+}
+
+type unionView struct {
+	Name     string
+	Tag      string
+	Variants []variantView
+}
+
+type variantView struct {
+	Name  string // quoted wire value
+	Class string // scoped class of the variant message
 }
 
 type messageView struct {
@@ -150,6 +162,22 @@ func (b *builder) build() (*fileView, error) {
 		}
 		view.Messages = append(view.Messages, m)
 	}
+	for _, union := range b.file.Unions {
+		name, err := className(prefix, union.Name)
+		if err != nil {
+			return nil, err
+		}
+		u := unionView{Name: name, Tag: strconv.Quote(union.Tag)}
+		for _, variant := range union.Variants {
+			target, scope, message, err := b.target(&schema.TypeInfo{Qualified: variant.Qualified, TypeRef: variant.TypeRef})
+			if err != nil {
+				return nil, fmt.Errorf("union %s: %w", union.Name, err)
+			}
+			class, _ := className(target.Options[classPrefix], message)
+			u.Variants = append(u.Variants, variantView{Name: strconv.Quote(variant.Name), Class: scope + class})
+		}
+		view.Unions = append(view.Unions, u)
+	}
 	for _, imp := range b.imports {
 		view.Imports = append(view.Imports, imp)
 	}
@@ -215,6 +243,15 @@ func (b *builder) typeOf(info *schema.TypeInfo) (gdType, error) {
 		}
 		typ, _ := className(target.Options[classPrefix], name)
 		return gdType{decl: scope + typ, value: "null", desc: fmt.Sprintf(`["object", %s%s]`, scope, typ)}, nil
+	case schema.TypeUnion:
+		target, scope, name, err := b.target(info)
+		if err != nil {
+			return gdType{}, err
+		}
+		typ, _ := className(target.Options[classPrefix], name)
+		// variants are unrelated classes (a message may be in several unions),
+		// so a union field is typed as the common base
+		return gdType{decl: "RefCounted", value: "null", desc: fmt.Sprintf(`["union", %s%s]`, scope, typ)}, nil
 	case schema.TypeArray:
 		element, err := b.typeOf(info.ElementType)
 		if err != nil {

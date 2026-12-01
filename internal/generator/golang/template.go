@@ -18,8 +18,10 @@ func newTemplate() *template.Template {
 			names := strings.Split(pkg, ".")
 			return strcase.SnakeCase(names[len(names)-1])
 		},
-		"Type": goType,
-		"Tag":  fieldTag,
+		"Type":          goType,
+		"Variant":       variantType,
+		"UnionMessages": unionMessages,
+		"Tag":           fieldTag,
 	}
 	return template.Must(template.New("define").Funcs(funcMap).Parse(goTemplate.DefineTemplate))
 }
@@ -29,7 +31,7 @@ func newTemplate() *template.Template {
 func fieldTag(typ *schema.TypeInfo, name string) string {
 	omitEmpty := ""
 	switch typ.Type {
-	case schema.TypeTimestamp, schema.TypeEnum, schema.TypeObject, schema.TypeArray, schema.TypeMap:
+	case schema.TypeTimestamp, schema.TypeEnum, schema.TypeObject, schema.TypeUnion, schema.TypeArray, schema.TypeMap:
 		omitEmpty = ",omitempty"
 	}
 	return fmt.Sprintf("`disorder:\"%s\" json:\"%s%s\"`", name, name, omitEmpty)

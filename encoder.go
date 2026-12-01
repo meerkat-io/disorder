@@ -37,6 +37,12 @@ func (e *Encoder) write(name string, value reflect.Value) error {
 		return nil
 	}
 
+	if value.Kind() == reflect.Interface {
+		if union := lookupUnion(value.Type()); union != nil {
+			return e.writeUnion(name, value, union)
+		}
+	}
+
 	switch i := value.Interface().(type) {
 	case *time.Time:
 		return e.writeTimestamp(name, *i)
@@ -160,6 +166,35 @@ func (e *Encoder) writeObject(name string, value reflect.Value) error {
 	if err := e.writeHeader(tagObjectStart, name); err != nil {
 		return err
 	}
+	return e.writeFields(info, value)
+}
+
+// writeUnion writes the variant held by a union interface value as an object
+// whose first entry is the discriminator enum. A nil variant pointer is null.
+func (e *Encoder) writeUnion(name string, value reflect.Value, union *unionInfo) error {
+	concrete := value.Elem()
+	if isNull(concrete) {
+		return nil
+	}
+	variant, err := union.variantName(concrete.Type())
+	if err != nil {
+		return err
+	}
+	info, err := getStructInfo(concrete.Type().Elem())
+	if err != nil {
+		return err
+	}
+	if err := e.writeHeader(tagObjectStart, name); err != nil {
+		return err
+	}
+	if err := e.writeScalar(tagEnum, union.tag, append([]byte{byte(len(variant))}, variant...)); err != nil {
+		return err
+	}
+	return e.writeFields(info, concrete.Elem())
+}
+
+// writeFields writes the entries of a struct and the object end tag.
+func (e *Encoder) writeFields(info *structInfo, value reflect.Value) error {
 	for _, field := range info.fieldsList {
 		if err := e.write(field.key, value.Field(field.index)); err != nil {
 			return err

@@ -75,6 +75,9 @@ func (d *Decoder) read(t tag, value reflect.Value) error {
 	}
 
 	if value.Kind() == reflect.Interface {
+		if union := lookupUnion(value.Type()); union != nil {
+			return d.readUnion(t, value, union)
+		}
 		if value.NumMethod() != 0 {
 			return fmt.Errorf("type mismatch: cannot assign to non-empty interface %s", value.Type())
 		}
@@ -117,6 +120,54 @@ func (d *Decoder) read(t tag, value reflect.Value) error {
 		return nil
 	}
 	return fmt.Errorf("type mismatch: assign %s to %s", rv.Type(), value.Type())
+}
+
+// readUnion reads an object whose first entry is the discriminator, then
+// decodes the remaining entries into the variant it names. Unlike JSON, binary
+// data from the encoder always has the discriminator first, so it is required
+// to be.
+func (d *Decoder) readUnion(t tag, value reflect.Value, union *unionInfo) error {
+	if t != tagObjectStart {
+		return fmt.Errorf("type mismatch: assign tag %d to union %s", t, union.name)
+	}
+	t, err := d.readTag()
+	if err != nil {
+		return err
+	}
+	if t == tagObjectEnd {
+		return fmt.Errorf("union %s: missing tag \"%s\"", union.name, union.tag)
+	}
+	key, err := d.readName()
+	if err != nil {
+		return err
+	}
+	if key != union.tag {
+		return fmt.Errorf("union %s: first entry must be tag \"%s\", got \"%s\"", union.name, union.tag, key)
+	}
+	var variant string
+	switch t {
+	case tagEnum:
+		variant, err = d.readName()
+	case tagString:
+		var b []byte
+		b, err = d.readLengthPrefixed()
+		variant = string(b)
+	default:
+		err = fmt.Errorf("union %s: tag \"%s\" must be an enum, got tag %d", union.name, union.tag, t)
+	}
+	if err != nil {
+		return err
+	}
+	typ, err := union.variantType(variant)
+	if err != nil {
+		return err
+	}
+	element := reflect.New(typ)
+	if err = d.readStruct(element.Elem()); err != nil {
+		return err
+	}
+	value.Set(element)
+	return nil
 }
 
 // readEnum accepts both enum and string tags, so generic data (where enums are

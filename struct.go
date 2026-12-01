@@ -20,6 +20,9 @@ type structInfo struct {
 type fieldInfo struct {
 	key   string
 	index int
+	// omitEmpty is the "omitempty" option of the json tag, honored by the JSON
+	// walk used for unions.
+	omitEmpty bool
 }
 
 func getStructInfo(typ reflect.Type) (*structInfo, error) {
@@ -43,6 +46,11 @@ func getStructInfo(typ reflect.Type) (*structInfo, error) {
 
 		f := &fieldInfo{
 			index: i,
+		}
+		for _, option := range strings.Split(field.Tag.Get("json"), ",")[1:] {
+			if option == "omitempty" {
+				f.omitEmpty = true
+			}
 		}
 		tag := field.Tag.Get("disorder")
 		if tag == "" && !strings.Contains(string(field.Tag), ":") {

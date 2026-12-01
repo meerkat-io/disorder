@@ -87,5 +87,47 @@ type {{PascalCase .Name}} struct {
 	{{- end}}
 }
 {{- end}}
+{{- range .Schema.Unions}}
+
+// {{PascalCase .Name}} is a union, one of:{{range $i, $v := .Variants}}{{if $i}},{{end}} {{Variant $v}}{{end}}.
+// A value is encoded as the variant's object plus the entry "{{.Tag}}" holding
+// the variant name.
+type {{PascalCase .Name}} interface {
+	is{{PascalCase .Name}}()
+}
+{{- $union := .}}
+{{- range .Variants}}
+
+func (*{{Variant .}}) is{{PascalCase $union.Name}}() {}
+{{- end}}
+{{- end}}
+{{- if .Schema.Unions}}
+
+func init() {
+	{{- range .Schema.Unions}}
+	{{- $union := .}}
+	disorder.RegisterUnion("{{.Tag}}", map[string]{{PascalCase .Name}}{
+		{{- range .Variants}}
+		"{{.Name}}": (*{{Variant .}})(nil),
+		{{- end}}
+	})
+	{{- end}}
+}
+{{- end}}
+{{- range UnionMessages .Schema}}
+
+// {{CamelCase .Name}}Plain has the fields of {{PascalCase .Name}} but none of its methods.
+type {{CamelCase .Name}}Plain {{PascalCase .Name}}
+
+// MarshalJSON encodes the union fields with their discriminator entry.
+func (message {{PascalCase .Name}}) MarshalJSON() ([]byte, error) {
+	return disorder.MarshalJSON((*{{CamelCase .Name}}Plain)(&message))
+}
+
+// UnmarshalJSON decodes the union fields by their discriminator entry.
+func (message *{{PascalCase .Name}}) UnmarshalJSON(data []byte) error {
+	return disorder.UnmarshalJSONInto(data, (*{{CamelCase .Name}}Plain)(message))
+}
+{{- end}}
 `
 )

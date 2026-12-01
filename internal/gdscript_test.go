@@ -11,6 +11,7 @@ import (
 	"github.com/meerkat-io/disorder/internal/generator/gdscript"
 	"github.com/meerkat-io/disorder/internal/loader"
 	"github.com/meerkat-io/disorder/internal/test_data/test"
+	"github.com/meerkat-io/disorder/internal/test_data/union"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -92,5 +93,55 @@ func TestGDScriptInterop(t *testing.T) {
 	got = &test.Object{}
 	require.NoError(t, json.Unmarshal(fromJSON, got))
 	normalize(got)
+	assert.Equal(t, expected, got, "json written by GDScript")
+}
+
+// TestGDScriptUnionGeneratedCodeIsUpToDate does the same for the union schema.
+func TestGDScriptUnionGeneratedCodeIsUpToDate(t *testing.T) {
+	files, qualifiedPath, err := loader.NewLoader().Load("./test_data/union_schema.yaml")
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	require.NoError(t, gdscript.NewGenerator().Generate(dir, files, qualifiedPath))
+
+	name := "test_data/union/union_schema.gd"
+	generated, err := os.ReadFile(filepath.Join(dir, name))
+	require.NoError(t, err)
+	committed, err := os.ReadFile(filepath.Join(gdscriptProject, "test/generated", name))
+	require.NoError(t, err)
+	assert.Equal(t, string(committed), string(generated), "%s is stale, run the generator again", name)
+}
+
+// TestGDScriptUnionInterop checks that unions written by Go decode in GDScript
+// and the other way round, in binary and JSON.
+func TestGDScriptUnionInterop(t *testing.T) {
+	bin := godotBinary()
+	if bin == "" {
+		t.Skip("godot not found: set GODOT or add godot to PATH")
+	}
+	dir := t.TempDir()
+	expected := newZoo()
+	binary, err := disorder.Marshal(expected)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "zoo.bin"), binary, 0o600))
+	text, err := json.Marshal(expected)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "zoo.json"), text, 0o600))
+
+	cmd := exec.Command(bin, "--headless", "--path", gdscriptProject, "--script", "test/run.gd", "--", dir)
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "godot tests failed:\n%s", output)
+	require.Contains(t, string(output), " 0 failures", "godot output:\n%s", output)
+
+	fromBinary, err := os.ReadFile(filepath.Join(dir, "zoo_from_gd.bin"))
+	require.NoError(t, err)
+	got, err := disorder.Unmarshal[union.Zoo](fromBinary)
+	require.NoError(t, err)
+	assert.Equal(t, expected, got, "binary written by GDScript")
+
+	fromJSON, err := os.ReadFile(filepath.Join(dir, "zoo_from_gd.json"))
+	require.NoError(t, err)
+	got = &union.Zoo{}
+	require.NoError(t, json.Unmarshal(fromJSON, got))
 	assert.Equal(t, expected, got, "json written by GDScript")
 }

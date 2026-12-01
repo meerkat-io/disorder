@@ -8,6 +8,7 @@ extends SceneTree
 const Codec = preload("../disorder.gd")
 const Schema = preload("generated/test_data/test/schema.gd")
 const SubSchema = preload("generated/test_data/test/sub/sub_schema.gd")
+const UnionSchema = preload("generated/test_data/union/union_schema.gd")
 
 var failures := 0
 var checks := 0
@@ -20,6 +21,8 @@ func _init() -> void:
 	test_unknown_fields_are_skipped()
 	test_errors()
 	test_timestamps()
+	test_union_round_trip()
+	test_union_errors()
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
 		test_interop(args[0])
@@ -176,6 +179,13 @@ func test_timestamps() -> void:
 
 
 func test_interop(dir: String) -> void:
+	if FileAccess.file_exists(dir.path_join("zoo.bin")):
+		test_union_interop(dir)
+	if FileAccess.file_exists(dir.path_join("object.bin")):
+		test_object_interop(dir)
+
+
+func test_object_interop(dir: String) -> void:
 	var bin := FileAccess.get_file_as_bytes(dir.path_join("object.bin"))
 	check(bin.size() > 0, "read object.bin")
 	var from_go = Codec.decode(bin, Schema.DisObject)
@@ -188,4 +198,116 @@ func test_interop(dir: String) -> void:
 	out.close()
 	out = FileAccess.open(dir.path_join("from_gd.json"), FileAccess.WRITE)
 	out.store_string(Codec.to_json(new_object()))
+	out.close()
+
+
+# Same values as newZoo() in internal/union_test.go.
+func new_zoo() -> Object:
+	var dog = UnionSchema.Dog.new()
+	dog.name = "rex"
+	dog.breed = "lab"
+	var cat = UnionSchema.Cat.new()
+	cat.name = "tom"
+	cat.lives = 9
+	var kit = UnionSchema.Cat.new()
+	kit.name = "kit"
+	kit.lives = 7
+	var owner = UnionSchema.Owner.new()
+	owner.name = "ann"
+	owner.pet = kit
+	var star = UnionSchema.Cat.new()
+	star.name = "star"
+	star.lives = 1
+	var a = UnionSchema.Dog.new()
+	a.name = "a"
+	var x = UnionSchema.Dog.new()
+	x.name = "x"
+	var zoo = UnionSchema.Zoo.new()
+	zoo.animals.assign([dog, cat, owner])
+	zoo.star = star
+	zoo.by_name = {"a": a}
+	zoo.nested = [{"x": x}]
+	zoo.count = 3
+	return zoo
+
+
+func check_zoo(zoo: Object, label: String) -> void:
+	if zoo == null:
+		check(false, "%s: decode failed: %s" % [label, Codec.last_error])
+		return
+	check_eq(zoo.animals.size(), 3, label + " animals")
+	check(zoo.animals[0] is UnionSchema.Dog, label + " animals[0] is a dog")
+	check_eq(zoo.animals[0].name, "rex", label + " dog name")
+	check_eq(zoo.animals[0].breed, "lab", label + " dog breed")
+	check(zoo.animals[1] is UnionSchema.Cat, label + " animals[1] is a cat")
+	check_eq(zoo.animals[1].lives, 9, label + " cat lives")
+	check(zoo.animals[2] is UnionSchema.Owner, label + " animals[2] is an owner")
+	check(zoo.animals[2].pet is UnionSchema.Cat, label + " owner pet is a cat")
+	check_eq(zoo.animals[2].pet.name, "kit", label + " pet name")
+	check(zoo.star is UnionSchema.Cat, label + " star is a cat")
+	check_eq(zoo.star.lives, 1, label + " star lives")
+	check(zoo.by_name["a"] is UnionSchema.Dog, label + " by_name is a dog")
+	check(zoo.nested[0]["x"] is UnionSchema.Dog, label + " nested is a dog")
+	check_eq(zoo.count, 3, label + " count")
+
+
+func test_union_round_trip() -> void:
+	var bytes := Codec.encode(new_zoo())
+	check(bytes.size() > 0, "union encode: " + Codec.last_error)
+	check_zoo(Codec.decode(bytes, UnionSchema.Zoo), "union binary")
+	var json := Codec.to_json(new_zoo())
+	check(json != "", "union to_json: " + Codec.last_error)
+	# JSON.stringify sorts keys, so the tag is not first here; decoders accept any order
+	check(json.contains('"type":"dog"') and json.contains('"type":"cat"'), "union json has the tags: " + json)
+	check_zoo(Codec.from_json(json, UnionSchema.Zoo), "union json")
+	# a nil union field is omitted and decodes as nil
+	var empty = UnionSchema.Zoo.new()
+	var copy = Codec.decode(Codec.encode(empty), UnionSchema.Zoo)
+	check(copy != null and copy.star == null, "nil union field")
+	# a variant shared by two unions uses the tag of the union it is held through
+	var dog = UnionSchema.Dog.new()
+	dog.name = "d"
+	var pet_desc := ["union", UnionSchema.Pet]
+	var buf := StreamPeerBuffer.new()
+	buf.big_endian = true
+	check(Codec._write(buf, pet_desc, "", dog), "write through second union")
+	check(buf.data_array.get_string_from_utf8().contains("kind"), "second union uses its own tag key")
+
+
+func test_union_errors() -> void:
+	# a class that is not a variant
+	var zoo = UnionSchema.Zoo.new()
+	zoo.star = UnionSchema.Zoo.new()
+	check_eq(Codec.encode(zoo).size(), 0, "encode a non-variant")
+	check(Codec.last_error.contains("not a variant"), "non-variant error: " + Codec.last_error)
+	check_eq(Codec.to_json(zoo), "", "to_json a non-variant")
+
+	var good := Codec.encode(new_zoo())
+	var text := good.get_string_from_utf8()
+	check(text.contains("dog"), "binary holds the variant name")
+	var unknown := good.duplicate()
+	var at := text.find("dog")
+	unknown[at] = "p".unicode_at(0)
+	check(Codec.decode(unknown, UnionSchema.Zoo) == null, "unknown variant in binary")
+	check(Codec.last_error.contains("unknown variant"), "unknown variant error: " + Codec.last_error)
+
+	check(Codec.from_json('{"star":{"type":"fish"}}', UnionSchema.Zoo) == null, "unknown variant in json")
+	check(Codec.from_json('{"star":{"name":"x"}}', UnionSchema.Zoo) == null, "missing tag in json")
+	check(Codec.last_error.contains("missing tag"), "missing tag error: " + Codec.last_error)
+	check(Codec.from_json('{"star":{"type":1}}', UnionSchema.Zoo) == null, "tag is not a string")
+	check(Codec.from_json('{"star":"dog"}', UnionSchema.Zoo) == null, "union is not an object")
+
+
+func test_union_interop(dir: String) -> void:
+	var bin := FileAccess.get_file_as_bytes(dir.path_join("zoo.bin"))
+	check(bin.size() > 0, "read zoo.bin")
+	check_zoo(Codec.decode(bin, UnionSchema.Zoo), "go union binary")
+	var json := FileAccess.get_file_as_string(dir.path_join("zoo.json"))
+	check_zoo(Codec.from_json(json, UnionSchema.Zoo), "go union json")
+
+	var out := FileAccess.open(dir.path_join("zoo_from_gd.bin"), FileAccess.WRITE)
+	out.store_buffer(Codec.encode(new_zoo()))
+	out.close()
+	out = FileAccess.open(dir.path_join("zoo_from_gd.json"), FileAccess.WRITE)
+	out.store_string(Codec.to_json(new_zoo()))
 	out.close()

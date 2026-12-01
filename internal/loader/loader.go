@@ -31,6 +31,7 @@ type proto struct {
 
 	Enums    mapSlice  `yaml:"enums"`
 	Messages mapMatrix `yaml:"messages"`
+	Unions   mapUnions `yaml:"unions"`
 }
 
 type loader struct{}

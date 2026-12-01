@@ -20,6 +20,9 @@ const (
 	TypeArray  Type = 21
 	TypeMap    Type = 22
 	TypeObject Type = 23
+	// TypeUnion is schema-only: on the wire a union value is an object that
+	// carries a discriminator key.
+	TypeUnion Type = 24
 )
 
 // IsPrimary reports whether t is a scalar type declared by name in a schema.
@@ -63,6 +66,25 @@ type Enum struct {
 	Values []string
 }
 
+// DefaultUnionTag is the discriminator key used when a union does not set one.
+const DefaultUnionTag = "type"
+
+// Variant is one case of a union: Name is the discriminator value, TypeRef the
+// message as written and Qualified the resolved "package.name".
+type Variant struct {
+	Name      string
+	TypeRef   string
+	Qualified string
+}
+
+// Union is a tagged union of messages. A value is encoded as the variant
+// message's object plus a discriminator entry (key Tag, value the variant name).
+type Union struct {
+	Name     string
+	Tag      string
+	Variants []*Variant
+}
+
 type File struct {
 	FilePath string
 	Package  string
@@ -71,6 +93,7 @@ type File struct {
 
 	Enums    []*Enum
 	Messages []*Message
+	Unions   []*Union
 
 	AbsImports map[string]bool
 }

@@ -143,3 +143,96 @@ func TestLoaderIsReusable(t *testing.T) {
 		require.NoError(t, err, "load #%d", i)
 	}
 }
+
+func TestLoaderUnions(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"s.yaml": `schema: disorder
+version: v1
+package: p
+messages:
+  dog:
+    name: string
+  cat:
+    lives: int
+  zoo:
+    animals: array[animal]
+    star: animal
+    by_name: map[animal]
+unions:
+  animal:
+    variants:
+      dog: dog
+      cat: cat
+  pet:
+    tag: kind
+    variants:
+      dog: dog
+`,
+	})
+	files, qualified, err := loader.NewLoader().Load(filepath.Join(dir, "s.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, qualified, "p.animal")
+	for _, file := range files {
+		require.Len(t, file.Unions, 2)
+		animal := file.Unions[0]
+		assert.Equal(t, "animal", animal.Name)
+		assert.Equal(t, "type", animal.Tag)
+		require.Len(t, animal.Variants, 2)
+		assert.Equal(t, "dog", animal.Variants[0].Name)
+		assert.Equal(t, "p.dog", animal.Variants[0].Qualified)
+		assert.Equal(t, "cat", animal.Variants[1].Name)
+		assert.Equal(t, "kind", file.Unions[1].Tag)
+
+		zoo := file.Messages[2]
+		assert.Equal(t, schema.TypeArray, zoo.Fields[0].Type.Type)
+		assert.Equal(t, schema.TypeUnion, zoo.Fields[0].Type.ElementType.Type)
+		assert.Equal(t, "p.animal", zoo.Fields[0].Type.ElementType.Qualified)
+		assert.Equal(t, schema.TypeUnion, zoo.Fields[1].Type.Type)
+		assert.Equal(t, schema.TypeUnion, zoo.Fields[2].Type.ElementType.Type)
+	}
+}
+
+func TestLoaderUnionAcrossFiles(t *testing.T) {
+	const head = "schema: disorder\nversion: v1\n"
+	dir := writeFiles(t, map[string]string{
+		"a.yaml": head + "package: a\nimport:\n  - b.yaml\nmessages:\n  m:\n    x: b.u\n",
+		"b.yaml": head + "package: b\nmessages:\n  d:\n    x: int\nunions:\n  u:\n    variants:\n      d: d\n",
+	})
+	_, _, err := loader.NewLoader().Load(filepath.Join(dir, "a.yaml"))
+	require.NoError(t, err)
+}
+
+func TestLoaderRejectsInvalidUnions(t *testing.T) {
+	const head = "schema: disorder\nversion: v1\npackage: p\nmessages:\n  dog:\n    name: string\n  tagged:\n    type: string\n"
+	cases := map[string]string{
+		"empty variants":     "unions:\n  u:\n    tag: type\n",
+		"unknown key":        "unions:\n  u:\n    variant:\n      dog: dog\n",
+		"undefined message":  "unions:\n  u:\n    variants:\n      x: nothing\n",
+		"duplicated variant": "unions:\n  u:\n    variants:\n      dog: dog\n      dog: dog\n",
+		"invalid variant":    "unions:\n  u:\n    variants:\n      a-b: dog\n",
+		"invalid tag":        "unions:\n  u:\n    tag: a-b\n    variants:\n      dog: dog\n",
+		"variant not string": "unions:\n  u:\n    variants:\n      dog: [dog]\n",
+		"tag collision":      "unions:\n  u:\n    variants:\n      tagged: tagged\n",
+		"variant is enum":    "enums:\n  e: [x]\nunions:\n  u:\n    variants:\n      x: e\n",
+		"name clash":         "unions:\n  dog:\n    variants:\n      dog: dog\n",
+		"union in union":     "unions:\n  a:\n    variants:\n      dog: dog\n  b:\n    variants:\n      a: a\n",
+	}
+	dir := t.TempDir()
+	for name, content := range cases {
+		path := filepath.Join(dir, strings.ReplaceAll(name, " ", "_")+".yaml")
+		require.NoError(t, os.WriteFile(path, []byte(head+content), 0o600))
+		_, _, err := loader.NewLoader().Load(path)
+		assert.Error(t, err, name)
+	}
+}
+
+func TestLoaderRejectsVariantFromOtherPackage(t *testing.T) {
+	const head = "schema: disorder\nversion: v1\n"
+	dir := writeFiles(t, map[string]string{
+		"a.yaml": head + "package: a\nimport:\n  - b.yaml\nunions:\n  u:\n    variants:\n      d: b.d\n",
+		"b.yaml": head + "package: b\nmessages:\n  d:\n    x: int\n",
+	})
+	_, _, err := loader.NewLoader().Load(filepath.Join(dir, "a.yaml"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must be in package")
+}

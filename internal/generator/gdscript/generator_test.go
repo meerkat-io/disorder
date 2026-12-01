@@ -154,3 +154,46 @@ func TestCrossPackageImports(t *testing.T) {
 	assert.Contains(t, string(source), "var c: _YBB.C = _YBB.C.RED")
 	assert.Contains(t, string(source), `["enum", _YBB.C_VALUES]`)
 }
+
+func TestUnions(t *testing.T) {
+	source := generateOne(t, header+`messages:
+  dog:
+    name: string
+  cat:
+    name: string
+  zoo:
+    animals: array[animal]
+    by_name: map[animal]
+    star: animal
+unions:
+  animal:
+    tag: kind
+    variants:
+      dog: dog
+      cat: cat
+`)
+	assert.Contains(t, source, "var animals: Array[RefCounted] = []")
+	assert.Contains(t, source, "var star: RefCounted = null")
+	assert.Contains(t, source, `["animals", ["array", ["union", Animal]]]`)
+	assert.Contains(t, source, `["by_name", ["map", ["union", Animal]]]`)
+	assert.Contains(t, source, "class Animal extends RefCounted:\n\tstatic func _disorder_union() -> Array:\n\t\treturn [\"kind\", {\n\t\t\t\"dog\": Dog,\n\t\t\t\"cat\": Cat,\n\t\t}]")
+}
+
+func TestUnionAcrossFilesAndPrefix(t *testing.T) {
+	out, err := generate(t, "a.yaml", map[string]string{
+		"a.yaml": "schema: disorder\nversion: v1\npackage: a\nimport:\n  - b.yaml\nmessages:\n  m:\n    x: array[b.u]\n",
+		"b.yaml": "schema: disorder\nversion: v1\npackage: b\noption:\n  gdscript_class_prefix: Dis\nmessages:\n  d:\n    x: int\nunions:\n  u:\n    variants:\n      d: d\n",
+	})
+	require.NoError(t, err)
+	source, err := os.ReadFile(filepath.Join(out, "a", "a.gd"))
+	require.NoError(t, err)
+	assert.Contains(t, string(source), `["union", _BB.DisU]`)
+	other, err := os.ReadFile(filepath.Join(out, "b", "b.gd"))
+	require.NoError(t, err)
+	assert.Contains(t, string(other), `"d": DisD,`)
+}
+
+func TestUnionNameClashIsRejected(t *testing.T) {
+	_, err := generate(t, "s.yaml", map[string]string{"s.yaml": header + "messages:\n  m:\n    a: int\nunions:\n  color:\n    variants:\n      m: m\n"})
+	assert.ErrorContains(t, err, "clashes with a Godot built-in name")
+}

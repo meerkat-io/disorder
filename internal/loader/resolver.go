@@ -13,6 +13,15 @@ type resolver struct {
 	qualified map[string]string // qualified name -> defining file path
 	enums     map[string]bool
 	messages  map[string]bool
+	unions    map[string]bool
+	// messageInfo holds each message with the package it is defined in, used to
+	// validate union variants.
+	messageInfo map[string]messageInfo
+}
+
+type messageInfo struct {
+	message *schema.Message
+	pkg     string
 }
 
 func newResolver() *resolver {
@@ -20,6 +29,9 @@ func newResolver() *resolver {
 		qualified: map[string]string{},
 		enums:     map[string]bool{},
 		messages:  map[string]bool{},
+		unions:    map[string]bool{},
+
+		messageInfo: map[string]messageInfo{},
 	}
 }
 
@@ -43,6 +55,12 @@ func (r *resolver) resolve(files map[string]*schema.File) error {
 			if err := r.define("message", message.Name, file, r.messages); err != nil {
 				return err
 			}
+			r.messageInfo[qualifiedName(file.Package, message.Name)] = messageInfo{message: message, pkg: file.Package}
+		}
+		for _, union := range file.Unions {
+			if err := r.define("union", union.Name, file, r.unions); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -54,6 +72,37 @@ func (r *resolver) resolve(files map[string]*schema.File) error {
 				}
 			}
 		}
+	}
+	for _, file := range files {
+		for _, union := range file.Unions {
+			if err := r.resolveUnion(file, union); err != nil {
+				return fmt.Errorf("resolve union in file [%s] failed: %s", file.FilePath, err.Error())
+			}
+		}
+	}
+	return nil
+}
+
+// resolveUnion links every variant to its message. A variant must be a message
+// from the same package as the union, since the generated Go code makes the
+// message implement the union interface, and must not declare a field named
+// like the discriminator.
+func (r *resolver) resolveUnion(file *schema.File, union *schema.Union) error {
+	for _, variant := range union.Variants {
+		info := &schema.TypeInfo{TypeRef: variant.TypeRef}
+		if !r.resolveRef(file, info) || info.Type != schema.TypeObject {
+			return fmt.Errorf("variant \"%s\" of union %s: \"%s\" is not a defined message", variant.Name, union.Name, variant.TypeRef)
+		}
+		message := r.messageInfo[info.Qualified]
+		if message.pkg != file.Package {
+			return fmt.Errorf("variant \"%s\" of union %s: message %s must be in package %s", variant.Name, union.Name, variant.TypeRef, file.Package)
+		}
+		for _, field := range message.message.Fields {
+			if field.Name == union.Tag {
+				return fmt.Errorf("variant \"%s\" of union %s: message %s has a field named like the union tag \"%s\"", variant.Name, union.Name, variant.TypeRef, union.Tag)
+			}
+		}
+		variant.Qualified = info.Qualified
 	}
 	return nil
 }
@@ -95,6 +144,8 @@ func (r *resolver) resolveRef(file *schema.File, info *schema.TypeInfo) bool {
 		info.Type = schema.TypeEnum
 	case r.messages[qualified]:
 		info.Type = schema.TypeObject
+	case r.unions[qualified]:
+		info.Type = schema.TypeUnion
 	default:
 		return false
 	}

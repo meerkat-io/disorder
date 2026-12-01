@@ -16,7 +16,10 @@ import (
 	"github.com/meerkat-io/disorder/internal/schema"
 )
 
-const goPackagePrefix = "go_package_prefix"
+const (
+	goPackagePrefix = "go_package_prefix"
+	disorderImport  = "github.com/meerkat-io/disorder"
+)
 
 // NewGoGenerator returns a generator that writes Go types, one file per schema.
 func NewGoGenerator() generator.Generator {
@@ -73,6 +76,9 @@ func collectImports(file *schema.File, files map[string]*schema.File, qualifiedP
 		for _, field := range message.Fields {
 			addImports(field.Type, imports, file, files, qualifiedPath)
 		}
+	}
+	if len(file.Unions) > 0 || len(unionMessages(file)) > 0 {
+		imports[disorderImport] = true
 	}
 	if len(file.Enums) > 0 {
 		imports["fmt"] = true

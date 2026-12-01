@@ -50,7 +50,47 @@ func parse(p *proto) (*schema.File, error) {
 		}
 		file.Messages = append(file.Messages, message)
 	}
+
+	for _, item := range p.Unions {
+		if !validName(item.key) {
+			return nil, fmt.Errorf("invalid union name: %s", item.key)
+		}
+		union, err := parseUnion(item)
+		if err != nil {
+			return nil, err
+		}
+		file.Unions = append(file.Unions, union)
+	}
 	return file, nil
+}
+
+func parseUnion(item unionItem) (*schema.Union, error) {
+	union := &schema.Union{Name: item.key, Tag: item.tag}
+	if union.Tag == "" {
+		union.Tag = schema.DefaultUnionTag
+	}
+	if !validName(union.Tag) {
+		return nil, fmt.Errorf("invalid tag \"%s\" in union %s", union.Tag, item.key)
+	}
+	seen := map[string]bool{}
+	for _, v := range item.variants {
+		if !validName(v.key) {
+			return nil, fmt.Errorf("invalid variant name \"%s\" in union %s", v.key, item.key)
+		}
+		if seen[v.key] {
+			return nil, fmt.Errorf("duplicated variant [%s] in union %s", v.key, item.key)
+		}
+		seen[v.key] = true
+		ref, ok := v.value.(string)
+		if !ok || !dotted.MatchString(ref) {
+			return nil, fmt.Errorf("expect message name for variant \"%s\" in union %s", v.key, item.key)
+		}
+		union.Variants = append(union.Variants, &schema.Variant{Name: v.key, TypeRef: ref})
+	}
+	if len(union.Variants) == 0 {
+		return nil, fmt.Errorf("empty union define: %s", item.key)
+	}
+	return union, nil
 }
 
 func parseEnum(item mapItem) (*schema.Enum, error) {

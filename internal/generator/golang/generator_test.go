@@ -31,8 +31,15 @@ func generate(t *testing.T, main string, schemas map[string]string) string {
 	require.NoError(t, os.Mkdir(out, 0o700))
 	require.NoError(t, golang.NewGoGenerator().Generate(out, files, qualified))
 
-	require.NoError(t, os.WriteFile(filepath.Join(out, "go.mod"), []byte("module "+module+"\n\ngo 1.21\n"), 0o600))
-	cmd := exec.Command("go", "build", "./...")
+	// generated unions import the disorder runtime: use this checkout
+	root, err := filepath.Abs("../../..")
+	require.NoError(t, err)
+	gomod := "module " + module + "\n\ngo 1.21\n\nrequire github.com/meerkat-io/disorder v0.0.0\n\nreplace github.com/meerkat-io/disorder => " + root + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(out, "go.mod"), []byte(gomod), 0o600))
+	gosum, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(out, "go.sum"), gosum, 0o600))
+	cmd := exec.Command("go", "build", "-mod=mod", "./...")
 	cmd.Dir = out
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "generated code does not build:\n%s", output)
@@ -90,4 +97,48 @@ func TestCrossPackageBuild(t *testing.T) {
 	})
 	assert.FileExists(t, filepath.Join(out, "a", "a.go"))
 	assert.FileExists(t, filepath.Join(out, "b", "b.go"))
+}
+
+func TestUnionGeneration(t *testing.T) {
+	source := generateOne(t, header+`messages:
+  dog:
+    name: string
+  cat:
+    name: string
+  zoo:
+    animals: array[animal]
+    by_name: map[map[animal]]
+    star: animal
+  plain:
+    v: int
+unions:
+  animal:
+    tag: kind
+    variants:
+      dog: dog
+      cat: cat
+`)
+	assert.Contains(t, source, `"github.com/meerkat-io/disorder"`)
+	assert.Contains(t, source, "type Animal interface {\n\tisAnimal()\n}")
+	assert.Contains(t, source, "func (*Dog) isAnimal() {}")
+	assert.Contains(t, source, `disorder.RegisterUnion("kind", map[string]Animal{`)
+	assert.Contains(t, source, "Animals []Animal")
+	assert.Contains(t, source, "ByName  map[string]map[string]Animal")
+	assert.Contains(t, source, "Star    Animal")
+	// only messages with union fields get JSON hooks
+	assert.Contains(t, source, "func (message Zoo) MarshalJSON()")
+	assert.NotContains(t, source, "func (message Plain) MarshalJSON()")
+	assert.NotContains(t, source, "func (message Dog) MarshalJSON()")
+}
+
+func TestUnionAcrossPackages(t *testing.T) {
+	out := generate(t, "a.yaml", map[string]string{
+		"a.yaml": "schema: disorder\nversion: v1\npackage: a\noption:\n  go_package_prefix: " + module + "\nimport:\n  - b.yaml\nmessages:\n  m:\n    x: array[b.u]\n",
+		"b.yaml": "schema: disorder\nversion: v1\npackage: b\noption:\n  go_package_prefix: " + module + "\nmessages:\n  d:\n    x: int\nunions:\n  u:\n    variants:\n      d: d\n",
+	})
+	source, err := os.ReadFile(filepath.Join(out, "a", "a.go"))
+	require.NoError(t, err)
+	assert.Contains(t, string(source), "X []b.U")
+	assert.Contains(t, string(source), `"github.com/meerkat-io/disorder"`)
+	assert.Contains(t, string(source), module+"/b")
 }
